@@ -10,8 +10,12 @@ namespace ZeffLens.Windows;
 
 internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
 {
+    private const string FullGc = "Run full GC";
+    private const string FullGcAndTrim = "Full GC and trim";
+
     private static readonly string[] MemoryMetrics = ["Private commit", "Managed heap used", "Private RAM", "Total RAM"];
     private int _memoryMetric;
+    private bool _trimAfterGc;
     private MemoryTrend? _memoryTrend;
 
     public void Draw()
@@ -78,27 +82,42 @@ internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
             return;
 
         var busy = !diagnostics.CanRunMemoryAction;
+        bool? requestedTrim = null;
         using (ImRaii.Disabled(busy))
         {
-            if (ImGui.Button("Trim working set"))
-                diagnostics.ReleaseWorkingMemory(collect: false);
-            ImGui.SameLine();
-            if (ImGui.Button("Run full GC"))
-                ImGui.OpenPopup("Run full GC?");
+            if (ImGui.Button(FullGcAndTrim))
+                requestedTrim = true;
+
+            using var separate = ImRaii.TreeNode("Run separately");
+            if (separate)
+            {
+                if (ImGui.Button("Trim working set"))
+                    diagnostics.ReleaseWorkingMemory(collect: false);
+                ImGui.SameLine();
+                if (ImGui.Button(FullGc))
+                    requestedTrim = false;
+            }
         }
 
-        if (DrawCollectionConfirmation(busy))
-            diagnostics.ReleaseWorkingMemory(trim: false);
+        if (requestedTrim is { } trim)
+        {
+            _trimAfterGc = trim;
+            ImGui.OpenPopup(CollectionTitle(trim));
+        }
+
+        if (DrawCollectionConfirmation(busy, _trimAfterGc))
+            diagnostics.ReleaseWorkingMemory(trim: _trimAfterGc);
 
         if (release is not null)
             DrawMemoryActionResult(release);
         else
-            ImGui.TextWrapped("Trim evicts resident pages. Full GC collects unused .NET objects. Each action takes a follow-up sample after five seconds.");
+            ImGui.TextDisabled("Follow-up sample after five seconds.");
     }
 
-    private static bool DrawCollectionConfirmation(bool busy)
+    private static bool DrawCollectionConfirmation(bool busy, bool trim)
     {
-        const string title = "Run full GC?";
+        var action = trim ? FullGcAndTrim : FullGc;
+        var title = CollectionTitle(trim);
         if (!ImGui.IsPopupOpen(title))
             return false;
 
@@ -109,11 +128,13 @@ internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
         if (!popup)
             return false;
 
-        ImGui.TextWrapped("Full .NET garbage collection can pause the game. ZeffLens will sample memory before, immediately after, and again five seconds later.");
+        ImGui.TextWrapped(trim
+            ? "Full GC can pause the game. Trimming can cause more paging as the game reuses memory."
+            : "Full .NET garbage collection can pause the game.");
         bool confirmed;
         using (ImRaii.Disabled(busy))
         {
-            confirmed = ImGui.Button("Run full GC");
+            confirmed = ImGui.Button(action);
         }
         ImGui.SameLine();
         var cancelled = ImGui.Button("Cancel");
@@ -122,6 +143,8 @@ internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
             ImGui.CloseCurrentPopup();
         return confirmed;
     }
+
+    private static string CollectionTitle(bool trim) => trim ? FullGcAndTrim + "?" : FullGc + "?";
 
     private static void DrawMemoryActionResult(MemoryReleaseResult result)
     {

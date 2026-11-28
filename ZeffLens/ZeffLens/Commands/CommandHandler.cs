@@ -27,6 +27,7 @@ public sealed class CommandHandler : IDisposable
             ["probes"] = new(_ => RefreshProbes(), "Refresh hook/static resource probes"),
             ["baseline"] = new(_ => SetBaseline(), "Set the current memory state as baseline"),
             ["gc"] = new(_ => ReleaseWorkingMemory(), "Force GC and trim if enabled"),
+            ["gctrim"] = new(_ => ReleaseWorkingMemory(trim: true), "Run full GC and trim the game's working set"),
             ["release"] = new(_ => ReleaseWorkingMemory(), "Force GC and trim if enabled"),
             ["trim"] = new(_ => ReleaseWorkingMemory(collect: false), "Trim the game's working set"),
             ["record"] = new(Record, "Record a performance run", "<reference|candidate|cancel> [seconds] [label]"),
@@ -109,12 +110,12 @@ public sealed class CommandHandler : IDisposable
         PrintChat("Resource refresh queued. See the Resources tab.");
     }
 
-    private static void ReleaseWorkingMemory(bool collect = true)
+    private static void ReleaseWorkingMemory(bool collect = true, bool? trim = null)
     {
         if (PluginState.MemoryDiagnosticsService is not { } diagnostics)
             return;
 
-        if (diagnostics.ReleaseWorkingMemory(collect) is not { } result)
+        if (diagnostics.ReleaseWorkingMemory(collect, trim) is not { } result)
         {
             PrintChat("Finish the active capture or reload first.");
             return;
