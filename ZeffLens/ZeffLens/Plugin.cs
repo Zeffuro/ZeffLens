@@ -1,6 +1,8 @@
 using System;
+using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Dalamud.Interface;
 using Dalamud.Interface.Windowing;
 using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
@@ -13,6 +15,7 @@ namespace ZeffLens;
 public sealed class Plugin : IAsyncDalamudPlugin
 {
     private readonly WindowSystem _windows = new();
+    private IReadOnlyTitleScreenMenuEntry? _titleScreenEntry;
 
     public Plugin(IDalamudPluginInterface pluginInterface)
     {
@@ -37,6 +40,9 @@ public sealed class Plugin : IAsyncDalamudPlugin
         PluginState.DtrService = new DtrService();
 
         ConfigRepository.SaveImmediate(PluginState.Config);
+        var iconPath = Path.Combine(Service.PluginInterface.AssemblyLocation.DirectoryName!, "Assets", "TitleScreenIcon.png");
+        var icon = Service.TextureProvider.GetFromFile(iconPath);
+        _titleScreenEntry = Service.TitleScreenMenu.AddEntry("ZeffLens", icon, OpenDiagnosticsUi);
         return Task.CompletedTask;
     }
 
@@ -47,6 +53,12 @@ public sealed class Plugin : IAsyncDalamudPlugin
         var dtrService = PluginState.DtrService;
         var memoryDiagnosticsService = PluginState.MemoryDiagnosticsService;
         var logger = Service.Logger;
+
+        if (_titleScreenEntry is { } entry)
+        {
+            Service.TitleScreenMenu.RemoveEntry(entry);
+            _titleScreenEntry = null;
+        }
 
         Service.PluginInterface.UiBuilder.Draw -= _windows.Draw;
         Service.PluginInterface.UiBuilder.OpenMainUi -= ToggleDiagnosticsUi;
@@ -73,6 +85,15 @@ public sealed class Plugin : IAsyncDalamudPlugin
             Service.Reset();
         }
 
+    }
+
+    private static void OpenDiagnosticsUi()
+    {
+        if (PluginState.DiagnosticsWindow is not { } window)
+            return;
+
+        window.IsOpen = true;
+        window.BringToFront();
     }
 
     private static void ToggleDiagnosticsUi()

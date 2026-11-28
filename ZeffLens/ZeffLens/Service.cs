@@ -24,6 +24,9 @@ public sealed class Service
 
     [PluginService] public static IGameInteropProvider GameInteropProvider { get; private set; } = null!;
 
+    [PluginService] public static ITitleScreenMenu TitleScreenMenu { get; private set; } = null!;
+    [PluginService] public static ITextureProvider TextureProvider { get; private set; } = null!;
+
     public static void Reset()
     {
         PluginInterface = null!;
@@ -36,5 +39,7 @@ public sealed class Service
         DtrBar = null!;
         ClientState = null!;
         GameInteropProvider = null!;
+        TitleScreenMenu = null!;
+        TextureProvider = null!;
     }
 }

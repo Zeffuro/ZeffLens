@@ -14,6 +14,7 @@
         <Description>Compare update times, check process memory, and see what stays loaded after a plugin reload.</Description>
         <Tags>diagnostics;debugging;performance;profiling</Tags>
         <RepoUrl></RepoUrl>
+        <IconUrl>https://raw.githubusercontent.com/Zeffuro/ZeffLens/master/Media/icon.png</IconUrl>
         <AcceptsFeedback>true</AcceptsFeedback>
         <LoadRequiredState>2</LoadRequiredState>
     </PropertyGroup>
@@ -23,6 +24,7 @@
     <Import Project="Build\ManualFFXIVClientStructs.props" Condition="Exists('Build\ManualFFXIVClientStructs.props')"/>
 
     <ItemGroup>
+        <Content Include="Assets/TitleScreenIcon.png" CopyToOutputDirectory="PreserveNewest" />
         <Reference Include="TerraFX.Interop.Windows" Private="false" />
         <ProjectReference Include="../ZeffLens.Profiler/ZeffLens.Profiler.csproj"
                           ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" ExcludeAssets="all" />
