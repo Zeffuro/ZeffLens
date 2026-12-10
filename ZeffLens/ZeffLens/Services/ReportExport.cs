@@ -19,6 +19,15 @@ internal static class ReportExport
     public static Task WriteAsync(MemoryDiagnosticsService diagnostics, ManagedProfile profile)
         => WriteAsync(() => diagnostics.ExportReport(profile));
 
+    public static Task WriteAsync(MemoryDiagnosticsService diagnostics, PluginScanComparison comparison)
+        => WriteAsync(() => diagnostics.ExportReport(comparison));
+
+    public static Task WriteAsync(MemoryDiagnosticsService diagnostics, ManagedHeapCapture capture, ManagedHeapCapture? baseline)
+        => WriteAsync(() => diagnostics.ExportReport(capture, baseline));
+
+    public static Task WriteAsync(MemoryDiagnosticsService diagnostics, PluginResourceProbeSnapshot probe)
+        => WriteAsync(() => diagnostics.ExportReport(probe));
+
     public static Task WriteAsync(MemoryDiagnosticsService diagnostics, AddonTiming timing)
         => WriteAsync(() => diagnostics.ExportReport(timing));
 

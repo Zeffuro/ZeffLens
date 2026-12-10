@@ -14,6 +14,7 @@ public sealed partial class MemoryDiagnosticsService
     private string? _reloadError;
     private volatile ReloadCaptureRequest? _reloadRequest;
     private volatile WatchedLoad? _watchedLoad;
+    private volatile ReloadCaptureRequest? _reloadHeapRequest;
     private bool _watchingReload;
     private bool _watchingAutomaticReload;
     private volatile bool _reloadInProgress;
@@ -22,6 +23,7 @@ public sealed partial class MemoryDiagnosticsService
     private ReloadRun[]? _reloadRunView;
 
     internal bool ReloadInProgress => _reloadInProgress;
+    internal bool ReloadHeapInProgress => _reloadHeapRequest is not null;
 
     internal ReloadRun[] GetReloadRuns()
     {
@@ -35,7 +37,8 @@ public sealed partial class MemoryDiagnosticsService
             return (_reloadComparison, _reloadRequest is not null, _reloadError, _watchingReload, _watchedLoad is not null, _watchingAutomaticReload);
     }
 
-    internal bool RequestReloadCapture(ReloadStage stage, string? plugin = null, bool watchAfter = false, bool reloadPlugin = false)
+    internal bool RequestReloadCapture(ReloadStage stage, string? plugin = null, bool watchAfter = false,
+        bool reloadPlugin = false, bool includeHeap = false)
     {
         lock (_gate)
         {
@@ -47,7 +50,7 @@ public sealed partial class MemoryDiagnosticsService
                 return false;
 
             _reloadError = null;
-            _reloadRequest = new ReloadCaptureRequest(stage, target, _reloadComparison, WatchAfter: watchAfter, ReloadPlugin: reloadPlugin);
+            _reloadRequest = new ReloadCaptureRequest(stage, target, _reloadComparison, WatchAfter: watchAfter, ReloadPlugin: reloadPlugin, IncludeHeap: includeHeap);
             return true;
         }
     }
@@ -57,6 +60,7 @@ public sealed partial class MemoryDiagnosticsService
         lock (_gate)
         {
             _reloadComparison = null;
+            CancelReloadHeap();
             _reloadRequest = null;
             _reloadError = null;
             ClearReloadWatch();
@@ -69,6 +73,7 @@ public sealed partial class MemoryDiagnosticsService
         {
             if (_reloadRequest?.ExpectedLoad is not null)
                 ClearReloadWatch();
+            CancelReloadHeap();
             _reloadRequest = null;
         }
     }
@@ -81,6 +86,15 @@ public sealed partial class MemoryDiagnosticsService
             if (_reloadRequest?.ExpectedLoad is not null)
                 _reloadRequest = null;
         }
+    }
+
+    private void CancelReloadHeap()
+    {
+        if (_reloadHeapRequest is null)
+            return;
+
+        _reloadHeapRequest = null;
+        ManagedProfiles.CancelReloadHeap();
     }
 
     private void ClearReloadWatch()
@@ -125,6 +139,9 @@ public sealed partial class MemoryDiagnosticsService
 
     private void RunReloadCapture(ReloadCaptureRequest request)
     {
+        if (ReferenceEquals(_reloadHeapRequest, request))
+            return;
+
         var revision = Volatile.Read(ref _pluginChangeRevision);
         ReloadCheckpoint? checkpoint = null;
         string? error;
@@ -138,11 +155,74 @@ public sealed partial class MemoryDiagnosticsService
             error = "Capture failed. See the Dalamud log.";
         }
 
+        if (checkpoint is not null && NeedsReloadHeap(request))
+        {
+            lock (_gate)
+            {
+                if (_disposed || !ReferenceEquals(_reloadRequest, request))
+                    return;
+
+                if (revision == Volatile.Read(ref _pluginChangeRevision) &&
+                    ManagedProfiles.StartReloadHeap(request.Plugin) is { } work)
+                {
+                    _reloadHeapRequest = request;
+                    _ = CompleteReloadHeapAsync(work, request, checkpoint, revision);
+                    return;
+                }
+            }
+
+            const string unavailable = "Could not start the heap capture.";
+            if (request.Stage == ReloadStage.Before)
+            {
+                FinishReloadCapture(request, revision, null, unavailable);
+                return;
+            }
+            checkpoint = checkpoint with { HeapError = unavailable };
+        }
+
+        if (request.Stage == ReloadStage.After && request.Comparison?.After?.Heap is { } previousHeap && checkpoint is not null)
+            checkpoint = checkpoint with { Heap = previousHeap };
+
+        FinishReloadCapture(request, revision, checkpoint, error);
+    }
+
+    private static bool NeedsReloadHeap(ReloadCaptureRequest request)
+        => request.Stage == ReloadStage.Before ? request.IncludeHeap :
+            request.Stage == ReloadStage.After && request.Comparison is { Before.Heap: not null } comparison &&
+            comparison.After?.Heap is null;
+
+    private async Task CompleteReloadHeapAsync(Task<(ManagedHeapCapture? Capture, string? Error)> work, ReloadCaptureRequest request,
+        ReloadCheckpoint checkpoint, int revision)
+    {
+        try
+        {
+            var (heap, error) = await work.ConfigureAwait(false);
+            if (heap is not null && (checkpoint.Active is not { Context: var active } ||
+                !heap.Plugins.Any(row => row.Load.Generation == active.Generation && row.Load.ContextId == active.ContextId)))
+            {
+                heap = null;
+                error = "The heap snapshot did not find this plugin load.";
+            }
+
+            if (heap is null && request.Stage == ReloadStage.Before)
+                FinishReloadCapture(request, revision, null, error);
+            else
+                FinishReloadCapture(request, revision, checkpoint with { Heap = heap, HeapError = error }, null);
+        }
+        catch (OperationCanceledException)
+        {
+            FinishReloadCapture(request, revision, null, "Heap capture cancelled.");
+        }
+    }
+
+    private void FinishReloadCapture(ReloadCaptureRequest request, int revision, ReloadCheckpoint? checkpoint, string? error)
+    {
         lock (_gate)
         {
             if (_disposed || !ReferenceEquals(_reloadRequest, request))
                 return;
 
+            _reloadHeapRequest = null;
             if (request.ExpectedLoad is not null)
                 ClearReloadWatch();
 
@@ -221,7 +301,7 @@ public sealed partial class MemoryDiagnosticsService
         catch (Exception ex)
         {
             logger?.Warning(ex, "Could not reload {Plugin} through Dalamud.", plugin);
-            error = $"Could not reload {plugin}. See the Dalamud log or reload it from the installer.";
+            error = "Could not reload the plugin. See the Dalamud log or reload it from the installer.";
         }
         finally
         {
@@ -326,5 +406,5 @@ public sealed partial class MemoryDiagnosticsService
     private sealed record WatchedLoad(int Generation, int ContextId, long Due);
 
     private sealed record ReloadCaptureRequest(ReloadStage Stage, string Plugin, ReloadComparison? Comparison,
-        bool WatchAfter = false, WatchedLoad? ExpectedLoad = null, bool ReloadPlugin = false);
+        bool WatchAfter = false, WatchedLoad? ExpectedLoad = null, bool ReloadPlugin = false, bool IncludeHeap = false);
 }

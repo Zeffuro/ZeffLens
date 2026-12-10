@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Dalamud.Bindings.ImGui;
 using ZeffLens.Diagnostics;
 
 namespace ZeffLens.Windows;
@@ -7,6 +8,18 @@ namespace ZeffLens.Windows;
 internal sealed class PluginFilter
 {
     public string Text = string.Empty;
+
+    public void DrawSearch()
+    {
+        ImGui.SetNextItemWidth(240);
+        ImGui.InputTextWithHint("##PluginFilter", "Search plugins", ref Text, 128);
+        if (Text.Length == 0)
+            return;
+
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Clear"))
+            Text = string.Empty;
+    }
 
     public bool Matches(PluginMemoryEvent entry)
         => string.IsNullOrWhiteSpace(Text) || entry.AffectedInternalNames.Any(Matches);

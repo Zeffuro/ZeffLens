@@ -2,6 +2,8 @@ namespace ZeffLens.Configuration;
 
 public sealed class DiagnosticsSettings
 {
+    public bool ExcludeCustomRepoPlugins { get; set; }
+
     public bool AutoSampleEnabled { get; set; } = true;
 
     public int AutoSampleIntervalSeconds { get; set; } = 2;

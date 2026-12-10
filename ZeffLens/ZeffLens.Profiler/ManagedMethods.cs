@@ -6,14 +6,15 @@ using ZeffLens.Diagnostics;
 namespace ZeffLens.Profiler;
 
 internal sealed class ManagedMethods(ManagedMethods.Entry[] methods, int resolvedAssemblies, int resolvedMethods,
-    int resolvedPlugins, int ambiguousAssemblies)
+    int resolvedPlugins, int ambiguousAssemblies, string[]? fullyResolvedPlugins)
 {
     public int ResolvedAssemblies { get; } = resolvedAssemblies;
     public int ResolvedMethods { get; } = resolvedMethods;
     public int ResolvedPlugins { get; } = resolvedPlugins;
     public int AmbiguousAssemblies { get; } = ambiguousAssemblies;
+    public string[]? FullyResolvedPlugins { get; } = fullyResolvedPlugins;
 
-    public static ManagedMethods Read(string trace, ProfileAssembly[] selected)
+    public static ManagedMethods Read(string trace, ProfileAssembly[] selected, bool scan = false)
     {
         using var source = new EventPipeEventSource(trace);
         var assemblies = new Dictionary<long, string>();
@@ -61,9 +62,11 @@ internal sealed class ManagedMethods(ManagedMethods.Entry[] methods, int resolve
             resolvedCount++;
             return new Entry(range.Start, range.End, previousEnd, target.Assembly.Plugin, target.Label, range.Method);
         }).ToArray();
+        var fullyResolved = scan ? selected.GroupBy(item => item.Plugin, StringComparer.OrdinalIgnoreCase)
+            .Where(plugin => plugin.All(resolved.Contains)).Select(plugin => plugin.Key).ToArray() : null;
         return new ManagedMethods(entries, resolved.Count, resolvedCount,
             resolved.Select(item => item.Plugin).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-            fallback.Count(group => duplicates.Contains(group.Key) || group.Count() > 1));
+            fallback.Count(group => duplicates.Contains(group.Key) || group.Count() > 1), fullyResolved);
 
         void Assembly(AssemblyLoadUnloadTraceData data) => assemblies[data.AssemblyID] = data.FullyQualifiedAssemblyName;
         void Module(ModuleLoadUnloadTraceData data) => modules[data.ModuleID] = data.AssemblyID;

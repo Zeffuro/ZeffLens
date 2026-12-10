@@ -12,6 +12,7 @@ internal sealed class ReloadsTab(MemoryDiagnosticsService diagnostics, PluginFil
 {
     private readonly RowView<PluginMemoryEvent> _reloadRows = new();
 
+    private bool _includeHeap;
     private string? _reloadPlugin;
     private string _reloadSearch = string.Empty;
     private PluginResourceProbeSnapshot? _reloadBeforeResources;
@@ -56,8 +57,10 @@ internal sealed class ReloadsTab(MemoryDiagnosticsService diagnostics, PluginFil
 
     private void DrawReloadHistory()
     {
-        ImGui.InputText("Plugin filter", ref filter.Text, 128);
-        var events = _reloadRows.Filter(diagnostics.GetEvents(), filter.Text, filter.Matches, newestFirst: true);
+        filter.DrawSearch();
+        var source = diagnostics.GetEvents();
+        source = diagnostics.GetPluginVisibility()?.Events(source) ?? source;
+        var events = _reloadRows.Filter(source, filter.Text, filter.Matches, newestFirst: true);
         if (events.Length == 0)
         {
             ImGui.TextUnformatted("No matching reload events.");
@@ -129,23 +132,39 @@ internal sealed class ReloadsTab(MemoryDiagnosticsService diagnostics, PluginFil
         var reloading = diagnostics.ReloadInProgress;
         var busy = pending || reloading;
         var recording = diagnostics.Frames.IsRecording || diagnostics.ManagedProfiles.IsRunning || diagnostics.AddonProfiles.IsRunning;
+        var visibility = diagnostics.GetPluginVisibility();
+        if (visibility?.Includes(comparison?.Plugin) == false)
+        {
+            ImGui.TextDisabled("The current reload comparison is hidden.");
+            using var disabled = ImRaii.Disabled(busy);
+            if (ImGui.Button("Change plugin"))
+            {
+                _reloadPlugin = null;
+                _reloadSearch = string.Empty;
+                diagnostics.ResetReloadComparison();
+            }
+            return;
+        }
+        comparison = visibility?.Comparison(comparison) ?? comparison;
+
         if (error is not null)
             ImGui.TextColored(WarningColor, error);
         if (pending)
-            ImGui.TextDisabled("Capture queued");
+            ImGui.TextDisabled(diagnostics.ReloadHeapInProgress ? "Capturing heap…" : "Capture queued");
 
         if (comparison is null || comparison.Before.Active is not { } before)
         {
             DrawLoadedPluginPicker(diagnostics, "Reload target", ref _reloadPlugin, ref _reloadSearch);
+            DrawHeapOption(busy || recording);
             DrawReloadButton(_reloadPlugin, busy || recording, "Reload plugin");
             ImGui.SameLine();
             using (ImRaii.Disabled(busy || _reloadPlugin is null))
             {
                 if (ImGui.Button("Watch reload"))
-                    diagnostics.RequestReloadCapture(ReloadStage.Before, _reloadPlugin, watchAfter: true);
+                    StartReloadCapture(_reloadPlugin, watch: true);
                 ImGui.SameLine();
                 if (ImGui.Button("Capture before"))
-                    diagnostics.RequestReloadCapture(ReloadStage.Before, _reloadPlugin);
+                    StartReloadCapture(_reloadPlugin);
             }
             if (pending)
             {
@@ -165,12 +184,13 @@ internal sealed class ReloadsTab(MemoryDiagnosticsService diagnostics, PluginFil
         }
         if (!watching || comparison.After is not null)
         {
+            DrawHeapOption(busy || recording);
             DrawReloadButton(comparison.Plugin, busy || recording, comparison.After is null ? "Reload plugin" : "Reload again");
             ImGui.SameLine();
             using (ImRaii.Disabled(busy))
             {
                 if (ImGui.Button("Watch next reload"))
-                    diagnostics.RequestReloadCapture(ReloadStage.Before, comparison.Plugin, watchAfter: true);
+                    StartReloadCapture(comparison.Plugin, watch: true);
             }
             ImGui.SameLine();
             using (ImRaii.Disabled(busy))
@@ -219,7 +239,22 @@ internal sealed class ReloadsTab(MemoryDiagnosticsService diagnostics, PluginFil
         ImGui.Separator();
         DrawReloadMemory(comparison);
         DrawReloadRegistries(comparison, before);
+        ReloadHeapView.Draw(comparison);
         DrawReloadDetails(comparison, before.Resources);
+    }
+
+    private void DrawHeapOption(bool busy)
+    {
+        using var disabled = ImRaii.Disabled(busy);
+        ImGui.Checkbox("Include heap snapshots", ref _includeHeap);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Take a managed heap snapshot before and after this reload. Each snapshot can briefly pause the game.");
+    }
+
+    private void StartReloadCapture(string? plugin, bool watch = false, bool reload = false)
+    {
+        if (diagnostics.RequestReloadCapture(ReloadStage.Before, plugin, watch, reload, _includeHeap))
+            _includeHeap = false;
     }
 
     private void DrawReloadButton(string? plugin, bool busy, string label)
@@ -227,7 +262,7 @@ internal sealed class ReloadsTab(MemoryDiagnosticsService diagnostics, PluginFil
         using (ImRaii.Disabled(busy || plugin is null || !DalamudPluginReload.IsAvailable))
         {
             if (ImGui.Button(label))
-                diagnostics.RequestReloadCapture(ReloadStage.Before, plugin, reloadPlugin: true);
+                StartReloadCapture(plugin, reload: true);
         }
         if (!DalamudPluginReload.IsAvailable && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             ImGui.SetTooltip("Use Watch reload and reload from the Dalamud installer on this version.");
@@ -416,6 +451,7 @@ internal sealed class ReloadsTab(MemoryDiagnosticsService diagnostics, PluginFil
     private void DrawReloadTrends()
     {
         var runs = diagnostics.GetReloadRuns();
+        runs = diagnostics.GetPluginVisibility()?.Runs(runs) ?? runs;
         if (!ReferenceEquals(runs, _reloadTrendRuns))
         {
             _reloadTrendRuns = runs;

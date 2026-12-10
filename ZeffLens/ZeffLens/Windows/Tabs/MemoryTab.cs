@@ -14,9 +14,14 @@ internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
     private const string FullGcAndTrim = "Full GC and trim";
 
     private static readonly string[] MemoryMetrics = ["Private commit", "Managed heap used", "Private RAM", "Total RAM"];
+    private readonly ManagedHeapView _heap = new(diagnostics);
     private int _memoryMetric;
     private bool _trimAfterGc;
     private MemoryTrend? _memoryTrend;
+
+    internal bool FocusRequested { get; set; }
+
+    internal void OpenHeap(HeapLoad load, bool findRoots) => _heap.Open(load, findRoots);
 
     public void Draw()
     {
@@ -43,7 +48,7 @@ internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
 
         var release = diagnostics.LastReleaseResult;
         var afterTrim = release is { EmptyWorkingSetSucceeded: true } && ReferenceEquals(release.After, latest);
-        ImGui.TextDisabled($"{latest.Reason} at {FormatTime(latest.TimestampUtc)} ({count} samples)");
+        ImGui.TextDisabled($"{SampleReason(latest)} at {FormatTime(latest.TimestampUtc)} ({count} samples)");
         if (afterTrim)
             ImGui.TextWrapped("This RAM reading was taken right after a trim. See the follow-up for what came back.");
         using (var table = ImRaii.Table("##Memory", 4, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV))
@@ -72,9 +77,13 @@ internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
         ImGui.TextDisabled($"GC collections (0 / 1 / 2)   {latest.Gen0Collections} / {latest.Gen1Collections} / {latest.Gen2Collections}");
         ImGui.TextDisabled($"Last observed plugin contexts   {latest.LoadedPluginContextCount}");
 
+        _heap.Draw();
         DrawMemoryTrend(latest, baseline);
         DrawMemoryTools(release);
     }
+
+    private string SampleReason(MemorySnapshot sample)
+        => diagnostics.GetPluginVisibility()?.SampleReason(sample.Reason) ?? sample.Reason;
 
     private void DrawMemoryTools(MemoryReleaseResult? release)
     {
@@ -114,7 +123,7 @@ internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
             ImGui.TextDisabled("Follow-up sample after five seconds.");
     }
 
-    private static bool DrawCollectionConfirmation(bool busy, bool trim)
+    internal static bool DrawCollectionConfirmation(bool busy, bool trim)
     {
         var action = trim ? FullGcAndTrim : FullGc;
         var title = CollectionTitle(trim);
@@ -144,7 +153,7 @@ internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
         return confirmed;
     }
 
-    private static string CollectionTitle(bool trim) => trim ? FullGcAndTrim + "?" : FullGc + "?";
+    internal static string CollectionTitle(bool trim) => trim ? FullGcAndTrim + "?" : FullGc + "?";
 
     private static void DrawMemoryActionResult(MemoryReleaseResult result)
     {
@@ -273,7 +282,7 @@ internal sealed class MemoryTab(MemoryDiagnosticsService diagnostics)
             var point = points[closest];
             draw.AddLine(new Vector2(cursor.X, start.Y), new Vector2(cursor.X, end.Y), ImGui.GetColorU32(ImGuiCol.PlotLinesHovered));
             var baselineBytes = baseline is null ? null : ReadMemoryMetric(baseline, _memoryMetric);
-            ImGui.SetTooltip($"{FormatTime(point.Sample.TimestampUtc)}  {point.Sample.Reason}\n" +
+            ImGui.SetTooltip($"{FormatTime(point.Sample.TimestampUtc)}  {SampleReason(point.Sample)}\n" +
                 FormatMemoryValue(point.Bytes, baselineBytes) + (baselineBytes.HasValue ? " vs. baseline" : string.Empty));
         }
         ImGui.TextDisabled($"Scale shown {DiagnosticFormatting.FormatBytes(trend.Minimum)} to {DiagnosticFormatting.FormatBytes(trend.Maximum)}");

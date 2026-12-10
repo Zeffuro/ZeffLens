@@ -1,6 +1,11 @@
 Microsoft.Diagnostics.NETCore.Client (dotnet/diagnostics)
 Microsoft.Diagnostics.Tracing.TraceEvent and its managed support assemblies (microsoft/perfview)
-Microsoft.Extensions.DependencyInjection.Abstractions and Microsoft.Extensions.Logging.Abstractions (dotnet/runtime)
+Microsoft.Diagnostics.Runtime (microsoft/clrmd)
+Microsoft.Bcl.AsyncInterfaces, Microsoft.Extensions.*, System.Memory.Data, and System.Security.Cryptography.ProtectedData (dotnet)
+Azure.Core, Azure.Identity, and System.ClientModel (Azure/azure-sdk-for-net)
+Microsoft.Identity.Client and Microsoft.Identity.Client.Extensions.Msal (AzureAD/microsoft-authentication-library-for-dotnet)
+Microsoft.IdentityModel.Abstractions (AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet)
+Microsoft.Security.AntiSSRF (Microsoft/AntiSSRF)
 
 The MIT License (MIT)
 

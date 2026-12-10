@@ -151,6 +151,12 @@ internal static class DiagnosticsWidgets
 
     internal static void DrawLoadedPluginPicker(MemoryDiagnosticsService diagnostics, string id, ref string? selection, ref string filter, bool includeZeffLens = false)
     {
+        var visibility = diagnostics.GetPluginVisibility();
+        if (visibility?.Includes(selection) == false)
+            selection = null;
+        if (visibility?.Includes(filter) == false)
+            filter = string.Empty;
+
         using var scopeId = ImRaii.PushId(id);
         ImGui.SetNextItemWidth(290);
         using (var combo = ImRaii.Combo("Plugin", selection ?? "Choose a loaded plugin"))
@@ -161,7 +167,7 @@ internal static class DiagnosticsWidgets
                 var ownName = Service.PluginInterface.InternalName;
                 foreach (var context in diagnostics.GetPluginContexts())
                 {
-                    if (!context.IsLoaded || context.IsRetired || (!includeZeffLens && context.InternalName == ownName) ||
+                    if (visibility?.Includes(context.InternalName) == false || !context.IsLoaded || context.IsRetired || (!includeZeffLens && context.InternalName == ownName) ||
                         !(context.InternalName.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
                           context.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)))
                         continue;

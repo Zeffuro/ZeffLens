@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ZeffLens.Diagnostics;
@@ -8,6 +11,29 @@ namespace ZeffLens;
 
 public sealed partial class MemoryDiagnosticsService
 {
+    private readonly HashSet<string> _knownCustomRepoPlugins = new(StringComparer.OrdinalIgnoreCase);
+    private PluginVisibility? _pluginVisibility;
+    private int _pluginVisibilityRevision;
+
+    internal PluginVisibility? GetPluginVisibility()
+    {
+        if (!PluginState.Config.Diagnostics.ExcludeCustomRepoPlugins)
+            return null;
+
+        lock (_gate)
+        {
+            var revision = Volatile.Read(ref _pluginChangeRevision);
+            if (_pluginVisibility is null || _pluginVisibilityRevision != revision)
+            {
+                var installed = Service.PluginInterface.InstalledPlugins
+                    .Where(plugin => plugin.IsThirdParty && !plugin.IsDev).Select(plugin => plugin.InternalName);
+                _pluginVisibility = new PluginVisibility(_knownCustomRepoPlugins.Concat(installed));
+                _pluginVisibilityRevision = revision;
+            }
+            return _pluginVisibility;
+        }
+    }
+
     public string ExportReport()
     {
         ThrowIfDisposed();
@@ -17,6 +43,8 @@ public sealed partial class MemoryDiagnosticsService
         var (watchedAddon, addonEvents) = Addons.Read();
         var addonTiming = AddonProfiles.Read().Last;
         var (_, _, managedProfile, pluginScan, _) = ManagedProfiles.Read();
+
+        var (heap, heapBaseline, _, _) = ManagedProfiles.ReadHeap();
 
         DiagnosticsReport report;
         lock (_gate)
@@ -39,15 +67,26 @@ public sealed partial class MemoryDiagnosticsService
                 managedProfile)
             {
                 PluginScan = pluginScan,
+                HeapCapture = heap,
+                HeapBaseline = heapBaseline,
                 ReloadRuns = GetReloadRuns(),
             };
         }
 
-        return WriteReport("ZeffLens", report);
+        return WriteReport("ZeffLens", GetPluginVisibility()?.Report(report) ?? report);
     }
 
     internal string ExportReport(ManagedProfile profile)
         => ExportCapture(profile.IsScan ? "plugin-scan" : "plugin-profile", profile);
+
+    internal string ExportReport(PluginScanComparison comparison)
+        => ExportCapture("plugin-scan-comparison", comparison);
+
+    internal string ExportReport(ManagedHeapCapture capture, ManagedHeapCapture? baseline)
+        => ExportCapture("managed-heap", new { Capture = capture, Baseline = baseline });
+
+    internal string ExportReport(PluginResourceProbeSnapshot probe)
+        => ExportCapture("resources", probe);
 
     internal string ExportReport(AddonTiming timing)
         => ExportCapture("addon-timing", timing);

@@ -14,77 +14,91 @@ internal sealed class ResourcesTab(MemoryDiagnosticsService diagnostics, PluginF
 {
     private static readonly ConditionalWeakTable<PluginResourceProbeSnapshot, NativeNodeGroup[]> NativeNodeGroups = new();
     private readonly RowView<PluginResourceProbeSnapshot> _resourceRows = new();
+    private PluginResourceProbeSnapshot[]? _visibleProbes;
+    private PluginResourceProbeSnapshot? _selected;
 
     public void Draw()
     {
-        ImGui.InputText("Plugin filter", ref filter.Text, 128);
-        var (source, timestamp) = diagnostics.GetResourceView();
-        var probes = _resourceRows.Filter(source, filter.Text, filter.Matches);
-
+        filter.DrawSearch();
+        ImGui.SameLine();
         if (ImGui.Button("Refresh"))
             diagnostics.RequestResourceProbe();
+
+        var (probes, timestamp) = diagnostics.GetResourceView();
+        probes = diagnostics.GetPluginVisibility()?.Resources(probes) ?? probes;
+
         ImGui.SameLine();
         if (diagnostics.ProbePending)
             ImGui.TextDisabled("Refresh queued");
         else if (timestamp is { } updatedAt)
             ImGui.TextDisabled($"Updated {FormatTime(updatedAt)}");
 
-        ImGui.TextDisabled("Counts are per Dalamud or KamiToolKit registry.");
-
-        if (probes.Length == 0)
+        var rows = _resourceRows.Filter(probes, filter.Text, filter.Matches);
+        if (!ReferenceEquals(rows, _visibleProbes))
         {
-            ImGui.Separator();
-            ImGui.TextUnformatted("No resource entries. Refresh after loading or unloading a plugin.");
+            _visibleProbes = rows;
+            if (_selected is { } selected)
+                _selected = Array.Find(rows, row => row.InternalName == selected.InternalName &&
+                    row.Generation == selected.Generation && row.ContextId == selected.ContextId);
+        }
+
+        if (rows.Length == 0)
+        {
+            ImGui.TextDisabled("No matching resources.");
             return;
         }
 
+        var height = Math.Clamp(ImGui.GetContentRegionAvail().Y * 0.42f, 160, 300);
+        DrawResourceProbeTable(new Vector2(0, height));
         ImGui.Separator();
-        var available = ImGui.GetContentRegionAvail();
-        var tableHeight = Math.Clamp(available.Y * 0.42f, 160.0f, 300.0f);
-        DrawResourceProbeTable(ref probes, new Vector2(0.0f, tableHeight));
 
-        ImGui.Separator();
+        if (_selected is not { } probe)
+        {
+            ImGui.TextDisabled("Select a plugin load for details.");
+            return;
+        }
+
+        DrawResourceDetails(probe);
+    }
+
+    private void DrawResourceDetails(PluginResourceProbeSnapshot probe)
+    {
+        ImGui.TextUnformatted(probe.Generation > 0 ? $"{probe.InternalName} (gen {probe.Generation})" : probe.InternalName);
+        ImGui.SameLine();
+        if (ExportButton("Export resource JSON"))
+            _ = ReportExport.WriteAsync(diagnostics, probe);
+
         using var child = ImRaii.Child("##ResourceProbeDetails", Vector2.Zero, true, ImGuiWindowFlags.HorizontalScrollbar);
         if (!child)
             return;
 
-        foreach (var probe in probes)
-        {
-            var label = $"{probe.InternalName} gen {probe.Generation} - hooks {probe.HookCount}, " +
-                $"KTK alloc {probe.KtkAllocatedNodeCount}, managed {probe.KtkCreatedNodeCount}, addons {probe.KtkCreatedAddonCount}, " +
-                $"static refs {probe.NativeUiCandidateCount}##probe-{probe.InternalName}-{probe.ContextId}-{probe.Generation}";
-            using var node = ImRaii.TreeNode(label);
-            if (!node)
-                continue;
+        if (probe.Hooks.Length + probe.NativeNodes.Length + probe.StaticFields.Length + probe.Errors.Length == 0)
+            ImGui.TextDisabled("No details recorded for this load.");
 
-            DrawNativeNodeProbeDetails(probe);
-            DrawHookProbeDetails(probe);
-            DrawStaticFieldProbeDetails(probe);
-            DrawProbeErrors(probe);
-        }
+        DrawHookProbeDetails(probe);
+        DrawNativeNodeProbeDetails(probe);
+        DrawStaticFieldProbeDetails(probe);
+        DrawProbeErrors(probe);
     }
 
-    private void DrawResourceProbeTable(ref PluginResourceProbeSnapshot[] probes, Vector2 outerSize)
+    private void DrawResourceProbeTable(Vector2 size)
     {
-        using var table = ImRaii.Table("##ResourceProbes", 10, ScrollableSortableTableFlags, outerSize);
+        using var table = ImRaii.Table("##ResourceProbes", 9, ScrollableSortableTableFlags, size);
         if (!table)
-        {
             return;
-        }
 
-        ImGui.TableSetupColumn("Plugin");
-        ImGui.TableSetupColumn("Gen", ImGuiTableColumnFlags.PreferSortDescending);
-        ImGui.TableSetupColumn("State");
-        ImGui.TableSetupColumn("Tracked hooks", ImGuiTableColumnFlags.PreferSortDescending);
-        ImGui.TableSetupColumn("Enabled", ImGuiTableColumnFlags.PreferSortDescending);
-        ImGui.TableSetupColumn("Live hooks", ImGuiTableColumnFlags.PreferSortDescending);
-        ImGui.TableSetupColumn("Disposable fields", ImGuiTableColumnFlags.PreferSortDescending);
-        ImGui.TableSetupColumn("KTK alloc/node/addon", ImGuiTableColumnFlags.PreferSortDescending);
-        ImGui.TableSetupColumn("UI field types", ImGuiTableColumnFlags.PreferSortDescending);
-        ImGui.TableSetupColumn("Probe issues", ImGuiTableColumnFlags.PreferSortDescending);
+        ImGui.TableSetupColumn("Plugin", ImGuiTableColumnFlags.WidthStretch);
+        ImGui.TableSetupColumn("Gen", ImGuiTableColumnFlags.WidthFixed, 38);
+        ImGui.TableSetupColumn("State", ImGuiTableColumnFlags.WidthFixed, 70);
+        ImGui.TableSetupColumn("Hooks", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.DefaultSort | ImGuiTableColumnFlags.PreferSortDescending, 62);
+        ImGui.TableSetupColumn("Enabled", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.PreferSortDescending, 68);
+        ImGui.TableSetupColumn("Live hooks", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.PreferSortDescending, 77);
+        ImGui.TableSetupColumn("KTK", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.PreferSortDescending, 110);
+        ImGui.TableSetupColumn("UI fields", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.PreferSortDescending, 68);
+        ImGui.TableSetupColumn("Issues", ImGuiTableColumnFlags.WidthFixed | ImGuiTableColumnFlags.PreferSortDescending, 52);
         ImGui.TableHeadersRow();
 
-        probes = _resourceRows.Sort(static (probe, column) => column switch
+        var rows = _resourceRows.Sort(static (probe, column) => column switch
         {
             0 => probe.InternalName,
             1 => probe.Generation,
@@ -92,65 +106,54 @@ internal sealed class ResourcesTab(MemoryDiagnosticsService diagnostics, PluginF
             3 => probe.HookCount,
             4 => probe.EnabledHookCount,
             5 => probe.UndisposedHookCount,
-            6 => probe.StaticDisposableFieldCount,
-            7 => probe.KtkAllocatedNodeCount,
-            8 => probe.NativeUiCandidateCount,
-            9 => probe.Errors.Length,
+            6 => probe.KtkAllocatedNodeCount,
+            7 => probe.NativeUiCandidateCount,
+            8 => probe.Errors.Length,
             _ => probe.InternalName,
         });
 
-        DrawClippedRows(probes, static probe =>
-        {
-            ImGui.TableNextRow();
+        DrawClippedRows(rows, DrawResourceRow);
+    }
 
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(probe.InternalName);
-            if (ImGui.IsItemHovered())
-            {
-                ImGui.SetTooltip(probe.Name);
-            }
+    private void DrawResourceRow(PluginResourceProbeSnapshot probe)
+    {
+        using var pluginId = ImRaii.PushId(probe.InternalName);
+        using var loadId = ImRaii.PushId(probe.ContextId);
+        using var generationId = ImRaii.PushId(probe.Generation);
+        ImGui.TableNextRow();
+        ImGui.TableNextColumn();
+        if (ImGui.Selectable(probe.InternalName, ReferenceEquals(_selected, probe)))
+            _selected = probe;
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(probe.Name);
 
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(probe.Generation.ToString());
+        DrawTableCell(probe.Generation > 0 ? probe.Generation.ToString() : "—");
+        DrawTableCell(probe.IsRetiredContext ? "Old load" : probe.IsLoaded ? "Loaded" : "—");
+        DrawTableCell(ReloadSummary.FormatCount(probe, probe.HookCount));
+        DrawTableCell(ReloadSummary.FormatCount(probe, probe.EnabledHookCount));
 
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(probe.IsRetiredContext ? "retired" : probe.IsLoaded ? "loaded" : "unknown");
+        ImGui.TableNextColumn();
+        var liveColor = probe.IsRetiredContext && probe.UndisposedHookCount > 0 ? WarningColor : NeutralColor;
+        ImGui.TextColored(liveColor, ReloadSummary.FormatCount(probe, probe.UndisposedHookCount));
 
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(probe.HookCount.ToString());
+        ImGui.TableNextColumn();
+        var ktkColor = probe.IsRetiredContext && probe.KtkAllocatedNodeCount + probe.KtkCreatedNodeCount + probe.KtkCreatedAddonCount > 0
+            ? WarningColor : NeutralColor;
+        var allocations = ReloadSummary.FormatCount(probe, probe.KtkAllocatedNodeCount, KamiRegistries.Allocations);
+        var nodes = ReloadSummary.FormatCount(probe, probe.KtkCreatedNodeCount, KamiRegistries.Nodes);
+        var addons = ReloadSummary.FormatCount(probe, probe.KtkCreatedAddonCount, KamiRegistries.Addons);
+        ImGui.TextColored(ktkColor, $"{allocations} / {nodes} / {addons}");
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("KamiToolKit allocations / nodes / addons. — unavailable, + partial.");
 
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(probe.EnabledHookCount.ToString());
+        DrawTableCell(probe.StaticFields.Length > 0 ? probe.NativeUiCandidateCount.ToString() : "—");
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip($"{probe.StaticDisposableFieldCount} disposable static fields");
 
-            ImGui.TableNextColumn();
-            ImGui.TextColored(probe.IsRetiredContext && probe.UndisposedHookCount > 0 ? WarningColor : NeutralColor, probe.UndisposedHookCount.ToString());
-
-            ImGui.TableNextColumn();
-            ImGui.TextUnformatted(probe.StaticDisposableFieldCount.ToString());
-
-            ImGui.TableNextColumn();
-            ImGui.TextColored(
-                probe.IsRetiredContext && (probe.KtkAllocatedNodeCount > 0 || probe.KtkCreatedNodeCount > 0 || probe.KtkCreatedAddonCount > 0) ? WarningColor : NeutralColor,
-                $"{probe.KtkAllocatedNodeCount}/{probe.KtkCreatedNodeCount}/{probe.KtkCreatedAddonCount}");
-            if (ImGui.IsItemHovered())
-            {
-                ImGui.SetTooltip("KamiToolKit AllocatedNodes / CreatedNodes / CreatedAddons");
-            }
-
-            ImGui.TableNextColumn();
-            ImGui.TextColored(NeutralColor, probe.NativeUiCandidateCount.ToString());
-            if (ImGui.IsItemHovered())
-            {
-                ImGui.SetTooltip("Targeted static fields that look native-UI related. Declared types only.");
-            }
-
-            ImGui.TableNextColumn();
-            ImGui.TextColored(probe.Errors.Length > 0 ? WarningColor : NeutralColor, probe.Errors.Length.ToString());
-            if (ImGui.IsItemHovered() && probe.Errors.Length > 0)
-            {
-                ImGui.SetTooltip(string.Join("\n", probe.Errors.Take(12)));
-            }
-        });
+        ImGui.TableNextColumn();
+        ImGui.TextColored(probe.Errors.Length > 0 ? WarningColor : NeutralColor, probe.Errors.Length.ToString());
+        if (ImGui.IsItemHovered() && probe.Errors.Length > 0)
+            ImGui.SetTooltip(string.Join("\n", probe.Errors.Take(12)));
     }
 
     internal static void DrawNativeNodeProbeDetails(PluginResourceProbeSnapshot probe, bool showAll = false)
@@ -218,7 +221,7 @@ internal sealed class ResourcesTab(MemoryDiagnosticsService diagnostics, PluginF
             return;
         }
 
-        ImGui.TextUnformatted("Hooks:");
+        ImGui.TextUnformatted("Hooks");
         foreach (var hook in probe.Hooks.Take(showAll ? int.MaxValue : 40))
         {
             var color = probe.IsRetiredContext && hook.IsDisposed == false ? WarningColor : NeutralColor;
@@ -258,7 +261,7 @@ internal sealed class ResourcesTab(MemoryDiagnosticsService diagnostics, PluginF
             return;
         }
 
-        ImGui.TextUnformatted("Probe errors:");
+        ImGui.TextUnformatted("Scan errors");
         foreach (var error in probe.Errors.Take(20))
         {
             ImGui.TextColored(WarningColor, error);

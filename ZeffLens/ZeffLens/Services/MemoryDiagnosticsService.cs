@@ -46,7 +46,7 @@ public sealed partial class MemoryDiagnosticsService : IDisposable
         ManagedProfiles = new ManagedProfiler(
             Path.Combine(Service.PluginInterface.AssemblyLocation.DirectoryName!, "profiler", "ZeffLens.Profiler.exe"),
             GetProfilingAssemblies, () => System.Threading.Volatile.Read(ref _pluginChangeRevision),
-            error => logger.Warning(error, "Managed profiler failed."));
+            error => logger.Warning(error, "Managed profiler failed."), GetHeapModules);
         Service.PluginInterface.ActivePluginsChanged += OnActivePluginsChanged;
         Baseline = CaptureSnapshot("Initial baseline", includeResourceProbe: false);
         _lastAutoSample = Stopwatch.GetTimestamp();
@@ -314,6 +314,9 @@ public sealed partial class MemoryDiagnosticsService : IDisposable
                 continue;
             }
 
+            if (observation.IsThirdParty && !observation.IsDev && _knownCustomRepoPlugins.Add(observation.InternalName))
+                _pluginVisibility = null;
+
             if (_activePluginContexts.TryGetValue(observation.InternalName, out var trackedContext) &&
                 !trackedContext.IsSameContext(observation.Context))
             {
@@ -487,6 +490,40 @@ public sealed partial class MemoryDiagnosticsService : IDisposable
             }
         }
         return targets.ToArray();
+    }
+
+    private HeapModule[] GetHeapModules()
+    {
+        var contexts = new List<(AssemblyLoadContext Context, HeapLoad Load, bool Retired)>();
+        lock (_gate)
+        {
+            foreach (var active in _activePluginContexts.Values)
+            {
+                if (active.IsLoaded && active.ContextReference?.TryGetTarget(out var context) == true)
+                    contexts.Add((context, new HeapLoad(active.InternalName, active.Generation, active.ContextId), false));
+            }
+
+            foreach (var retired in _retiredPluginContexts)
+            {
+                if (retired.ContextReference.TryGetTarget(out var context))
+                    contexts.Add((context, new HeapLoad(retired.InternalName, retired.Generation, retired.ContextId), true));
+            }
+        }
+
+        var modules = new List<HeapModule>();
+        foreach (var (context, load, retired) in contexts)
+        {
+            foreach (var assembly in SafeGetAssemblies(context))
+            {
+                if (assembly.IsDynamic)
+                    continue;
+
+                var id = RuntimeModuleId.Read(assembly.ManifestModule);
+                if (id != 0)
+                    modules.Add(new HeapModule(load, retired, id));
+            }
+        }
+        return modules.ToArray();
     }
 
     private static Assembly[] SafeGetAssemblies(AssemblyLoadContext context)

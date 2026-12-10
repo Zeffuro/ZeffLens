@@ -1,20 +1,19 @@
 # ZeffLens
 
-Dalamud diagnostics for plugin developers. Open with `/zefflens`.
+Check plugin performance, memory, and what sticks around after a reload. Open with `/zefflens` or from the title screen menu.
 
-- **Performance** compares frame pacing and profiles managed methods or allocations.
-- **Memory** tracks commit, RAM, and managed heap use.
-- **Atk Addons** times lifecycle callbacks and counts UI nodes.
-- **Reloads** compares old and new loads and keeps a record of each run.
+- **Performance** scans plugins for managed work or allocations and compares frame times.
+- **Memory** tracks RAM and commit. Capture the managed heap to see object sizes by plugin load.
+- **Reloads** compares old and new loads. **Contexts** shows which old loads are still around.
+- **Atk Addons** times callbacks. **Resources** lists hooks and KamiToolKit entries.
 
-Each capture exports its own JSON. Use **Memory → Export full report** or `/zefflens export` for the whole report.
+Use the export button in a view for its results, or `/zefflens export` for the whole report.
 
-## Installation
+## Install
 
-1. Run `/xlsettings` in-game and open the **Settings** tab.
-2. Add `https://raw.githubusercontent.com/Zeffuro/MyDalamudPlugins/main/repo.json` under **Custom Plugin Repositories**. If you already use NativeMeters from this feed, skip this step.
-3. Open the **Plugin Installer** and install **ZeffLens**.
+1. Open `/xlsettings` and add `https://raw.githubusercontent.com/Zeffuro/MyDalamudPlugins/main/repo.json` under **Custom Plugin Repositories**. If you have NativeMeters from this feed, it’s already there.
+2. Install **ZeffLens** from the Plugin Installer.
 
-## Development
+## Build
 
-Build with `dotnet build ZeffLens.sln -c Release`. The profiler uses the x64 .NET 10 runtime. Keep `profiler/` beside `ZeffLens.dll`.
+Run `dotnet build ZeffLens.sln -c Release -p:Platform=x64`. Keep `profiler/` beside `ZeffLens.dll`. The helper uses x64 .NET 10.

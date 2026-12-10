@@ -163,6 +163,8 @@ public sealed record DiagnosticsReport(
     ManagedProfile? ManagedProfile)
 {
     public ManagedProfile? PluginScan { get; init; }
+    public ManagedHeapCapture? HeapCapture { get; init; }
+    public ManagedHeapCapture? HeapBaseline { get; init; }
     public ReloadRun[] ReloadRuns { get; init; } = [];
 }
 

@@ -6,19 +6,36 @@ using ZeffLens.Profiler;
 
 try
 {
+    try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; }
+    catch (System.ComponentModel.Win32Exception) { }
+
     var line = Console.ReadLine();
+    if (args is ["--heap"])
+    {
+        var heapRequest = line is null ? null : JsonSerializer.Deserialize<HeapCaptureRequest>(line);
+        if (heapRequest is not { ProcessId: > 0, Modules.Length: > 0 })
+            throw new InvalidDataException("Invalid heap request.");
+
+        using var cancellation = new CancellationTokenSource();
+        _ = Task.Run(() =>
+        {
+            Console.ReadLine();
+            try { cancellation.Cancel(); }
+            catch (ObjectDisposedException) { }
+        });
+        var heap = HeapAnalysis.Read(heapRequest, cancellation.Token);
+        await Console.Out.WriteLineAsync(JsonSerializer.Serialize(heap));
+        return 0;
+    }
+
     var request = line is null ? null : JsonSerializer.Deserialize<ProfileRequest>(line);
     if (request is null || request.ProcessId <= 0 || request.Seconds is < 5 or > 20 ||
-        (request.Targets?.Length ?? request.Assemblies.Length) == 0 || !Enum.IsDefined(request.Mode) ||
-        (request.IsScan && request.Mode != ManagedProfileMode.Stacks))
+        (request.Targets?.Length ?? request.Assemblies.Length) == 0 || !Enum.IsDefined(request.Mode))
         throw new InvalidDataException("Invalid profile request.");
 
     var scratch = Path.GetFullPath(args.Single());
     if (!Directory.Exists(scratch))
         throw new DirectoryNotFoundException("Missing profile work directory.");
-
-    try { Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal; }
-    catch (System.ComponentModel.Win32Exception) { }
 
     var stop = Task.Run(Console.ReadLine);
     var tracePath = Path.Combine(scratch, "capture.nettrace");

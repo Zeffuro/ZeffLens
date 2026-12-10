@@ -21,6 +21,8 @@ public sealed record ReloadCheckpoint(
     string[] ProbeErrors,
     string[] OtherPluginChanges)
 {
+    public ManagedHeapCapture? Heap { get; init; }
+    public string? HeapError { get; init; }
     public int LastEventId { get; init; }
     public int? RetiredContextsAlive { get; init; }
 }

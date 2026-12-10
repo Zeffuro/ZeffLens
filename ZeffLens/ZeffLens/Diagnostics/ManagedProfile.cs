@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ZeffLens.Diagnostics;
 
 public enum ManagedProfileMode
@@ -8,11 +10,15 @@ public enum ManagedProfileMode
 
 public sealed record ManagedHotspot(string Module, string Method, string? Leaf, string? AllocationType, long Samples, long SampledBytes)
 {
+    public string? Caller { get; init; }
     public double EstimatedManagedMs { get; init; }
     public double EstimatedSelfMs { get; init; }
 }
 
-public sealed record PluginProfileTotal(string Plugin, long Samples, long ManagedSamples, double EstimatedManagedMs, string TopMethod);
+public sealed record PluginProfileTotal(string Plugin, long Samples, long ManagedSamples, double EstimatedManagedMs, string TopMethod)
+{
+    public long SampledBytes { get; init; }
+}
 
 public sealed record ManagedProfile(
     string Plugin, ManagedProfileMode Mode, double Seconds, long TotalSamples,
@@ -25,8 +31,11 @@ public sealed record ManagedProfile(
     public bool IsScan { get; init; }
     public int RequestedPlugins { get; init; }
     public int ResolvedPlugins { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? FullyResolvedPlugins { get; init; }
     public PluginProfileTotal[] PluginTotals { get; init; } = [];
     public ManagedHotspot[] Methods { get; init; } = [];
+    public ManagedHotspot[] AllocationCallers { get; init; } = [];
 }
 
 internal sealed record ProfileAssembly(string Plugin, string Identity, long ModuleId = 0);
